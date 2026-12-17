@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#c96442">
+<title>StoryForge</title>
+<style>
+:root{--bg:#faf9f5;--card:#fff;--text:#1f1e1d;--muted:#6b6a68;--line:#e3e1d9;--accent:#c96442;--err:#c0392b;--ok:#2e7d4f;--soft:#f3efe6}
+@media (prefers-color-scheme:dark){:root{--bg:#1a1a18;--card:#262624;--text:#eceae4;--muted:#a3a19b;--line:#3a3936;--err:#ff7b6b;--ok:#6fcf97;--soft:#302f2c}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.6 -apple-system,system-ui,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{max-width:640px;margin:0 auto;padding:16px 16px 48px}
+header{display:flex;align-items:center;gap:8px;margin-bottom:16px}
+header h1{font-size:22px;margin:0;flex:1;cursor:pointer}
+h2{font-size:19px;margin:0 0 8px}
+h3{font-size:17px;margin:0 0 6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+textarea,input{width:100%;font:inherit;font-size:16px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px}
+button{font:inherit;font-size:16px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:12px 14px;min-height:48px;cursor:pointer}
+button:disabled{opacity:.5}
+.primary{background:var(--accent);color:#fff;border:none;width:100%;font-weight:600;margin-top:12px}
+.secondary{width:100%;margin-top:8px}
+.small{min-height:40px;padding:6px 12px;font-size:14px}
+.choice{display:block;width:100%;margin:8px 0;text-align:left}
+.chip{min-height:36px;padding:6px 12px;font-size:14px;border-radius:999px;margin:6px 6px 0 0}
+.muted{color:var(--muted);font-size:14px;margin:4px 0}
+.label{color:var(--muted);font-size:13px;margin:0 0 6px}
+.scene{font-family:Georgia,"Times New Roman",serif;font-size:18px;white-space:pre-wrap;margin:0}
+.live::after{content:"▍";animation:blink 1s steps(1) infinite;color:var(--accent)}
+.writing{color:var(--muted);animation:pulse 1.4s ease-in-out infinite}
+.you{color:var(--muted);font-style:italic;margin:10px 0 0}
+.err{color:var(--err);font-size:14px;min-height:20px;margin:6px 0 0;text-align:center}
+.ok{color:var(--ok)}
+.row{display:flex;gap:8px;margin-top:8px}
+.row input{flex:1}
+.row .split{flex:1;margin-top:0}
+.item{display:flex;align-items:center;gap:12px;cursor:pointer}
+.item-title{font-weight:600;margin:0}
+.end{text-align:center;font-family:Georgia,serif;font-size:24px;margin:4px 0}
+.ending-card{background:var(--soft);text-align:center}
+.track{height:10px;background:var(--soft);border-radius:99px;overflow:hidden;margin:14px 0 8px}
+.bar{height:100%;width:0;background:var(--accent);transition:width .3s}
+.pct{font-size:28px;font-weight:600;text-align:center;margin:8px 0 0}
+.model{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.hidden{display:none!important}
+@keyframes pulse{50%{opacity:.4}}
+@keyframes blink{50%{opacity:0}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1 id="home">StoryForge</h1>
+  <button class="small" id="libBtn">Stories</button>
+  <button class="small" id="setBtn">Settings</button>
+</header>
+
+<section id="settingsScreen" class="hidden">
+  <div class="card">
+    <h2>Storyteller</h2>
+    <p class="muted">The AI runs on this device. It downloads once, then works offline and keeps your stories private.</p>
+    <p class="err" id="gpuErr" style="text-align:left"></p>
+    <div id="modelList"></div>
+    <p class="err" id="engErr"></p>
+  </div>
+  <div class="card">
+    <h2>Your data</h2>
+    <p class="muted" id="storageStatus">Checking storage protection…</p>
+    <button class="secondary" id="exportBtn">Download backup</button>
+    <button class="secondary" id="importBtn">Restore from backup</button>
+    <input type="file" id="importFile" accept=".json,application/json" class="hidden">
+    <p class="muted" id="dataMsg" style="text-align:center;min-height:20px"></p>
+  </div>
+</section>
+
+<section id="loadScreen" class="card hidden">
+  <h2>Waking up the storyteller</h2>
+  <p class="muted">The first time, this downloads the AI to your phone. Stay on Wi-Fi and keep this page open. The screen stays on until it's done.</p>
+  <p class="pct" id="pct">0%</p>
+  <div class="track"><div class="bar" id="bar"></div></div>
+  <p class="muted" id="loadText">Starting…</p>
+</section>
+
+<section id="libScreen" class="hidden">
+  <div class="row" style="align-items:center;margin:0 0 12px">
+    <h2 style="flex:1;margin:0">Your stories</h2>
+    <button class="small" id="newBtn" style="background:var(--accent);color:#fff;border:none">New story</button>
+  </div>
+  <div id="libList"></div>
+</section>
+
+<section id="ideaScreen" class="card hidden">
+  <h2>What's your story about?</h2>
+  <p class="muted">Describe the main story point. The AI will ask you a few questions next.</p>
+  <textarea id="idea" rows="4" placeholder="A lighthouse keeper discovers the light is keeping something out"></textarea>
+  <div id="ideaChips"></div>
+  <p class="err" id="ideaErr"></p>
+  <button class="primary" id="askBtn">Continue</button>
+  <button class="secondary" id="surpriseBtn">Skip questions, surprise me</button>
+</section>
+
+<section id="qScreen" class="hidden">
+  <div class="card"><h2 id="qTitle">A few questions first</h2><p class="muted">Tap an example or type your own. Leave a question blank to let the AI decide.</p></div>
+  <div id="qList"></div>
+  <button class="primary" id="beginBtn">Begin story</button>
+</section>
+
+<section id="storyScreen" class="hidden">
+  <h2 id="storyTitle"></h2>
+  <div id="log"></div>
+  <div id="choices"></div>
+</section>
+
+<p class="muted hidden" id="loading" style="text-align:center">Thinking…</p>
+<p class="err" id="err"></p>
+</main>
+
+<script type="module">
+// Loaded in the background so the app still works as a page if the download is blocked.
+let webllm = null;
+const libReady = import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm')
+  .then(m => { webllm = m; }, () => {});
+const LIB_ERROR = "The AI library couldn't load. Check your internet connection, and open StoryForge in Chrome or Safari from a web address (https), not inside a file preview.";
+
+// Some viewers block storage. Fall back to memory so the app still runs.
+let storageWorks = true, store;
+try { store = window.localStorage; store.getItem('sf_model'); }
+catch (e) {
+  storageWorks = false;
+  const mem = {};
+  store = {getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = String(v); }};
+}
+
+const MODELS = [
+  {id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', name: 'Fast', desc: 'About 0.9 GB download. Works on most recent phones. Simpler stories.'},
+  {id: 'Llama-3.2-3B-Instruct-q4f16_1-MLC', name: 'Better stories', desc: 'About 2 GB download. Needs a newer, high-end phone with plenty of memory.'}
+];
+// Phones without the shader-f16 GPU feature need the f32 versions of the models.
+const gpuReady = (async () => {
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (adapter && !adapter.features.has('shader-f16')) MODELS.forEach(m => m.id = m.id.replace('q4f16', 'q4f32'));
+  } catch (e) {}
+})();
+// Keeps the app itself available offline. The AI model is cached by the library.
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+const LENGTHS = {short: 6, medium: 12, long: 20};
+const RECENT = 2;
+const IDEAS = ['A heist on a flying city', 'Last survivor on a generation ship', 'A detective who can talk to ghosts', 'A dragon who wants to be a baker'];
+const FALLBACK_CHOICES = ['Press on boldly', 'Stop and look around carefully', 'Try something unexpected'];
+const DEFAULT_QS = [
+  {q: 'What genre and tone do you want?', examples: ['Dark fantasy', 'Cozy mystery', 'Funny sci-fi']},
+  {q: 'Who is the main character?', examples: ['A young thief', 'A retired soldier', 'Surprise me']},
+  {q: 'Where does it take place?', examples: ['A rainy city', 'A floating island', 'A space station']},
+  {q: 'How long should the story be?', examples: ['Short', 'Medium', 'Long']},
+  {q: 'Anything you want to avoid?', examples: ['Gore', 'Sad endings', 'Nothing']}
+];
+
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+let engine = null, loadedModel = null, loadingEngine = false;
+let stories = JSON.parse(store.getItem('sf2_stories') || '{}');
+let cur = null, busy = false, stopRequested = false, wakeLock = null;
+const st = () => stories[cur];
+const lastNode = s => s.nodes[s.nodes.length - 1];
+
+function persist() {
+  try { store.setItem('sf2_stories', JSON.stringify(stories)); }
+  catch (e) { $('err').textContent = 'Storage is full. Delete an old story to keep saving.'; }
+}
+
+async function keepAwake(on) {
+  try {
+    if (on && 'wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && (busy || loadingEngine)) keepAwake(true);
+});
+
+async function protectStorage() {
+  try {
+    if (!navigator.storage || !navigator.storage.persist) return 'unsupported';
+    if (await navigator.storage.persisted()) return 'on';
+    return (await navigator.storage.persist()) ? 'on' : 'off';
+  } catch (e) { return 'unsupported'; }
+}
+
+const STORAGE_TEXT = {
+  on: 'Protected. Your browser won\'t clear the AI or your stories to free up space.',
+  off: 'Not protected yet. Add StoryForge to your Home Screen and use it regularly. Download a backup now and then to be safe.',
+  blocked: 'This viewer blocks storage, so stories are lost when you close it. Open StoryForge in a normal browser.',
+  unsupported: 'This browser can\'t protect storage. Download a backup now and then to be safe.'
+};
+
+const Q_SYSTEM = `You help set up an interactive story. Read the player's story idea. Invent a short title, then ask 5 short questions about what is missing: genre and tone, main character, setting, story length (short, medium or long), and anything to avoid. Use EXACTLY this format and nothing else:
+Title: <title>
+Q: <question>
+Examples: <example> | <example> | <example>
+Q: <question>
+Examples: <example> | <example> | <example>`;
+
+const narrator = s => `You are StoryForge, a skilled interactive-fiction narrator.
+
+STORY SETUP (decided with the player):
+${s.setup}
+
+RULES
+- Write in second person ("you"), vivid but tight: 120-200 words per scene.
+- Honour the player's actions; consequences matter and carry forward.
+- Stay consistent with the STORY MEMORY and recent scenes.
+- Build toward a satisfying ending around scene ${s.target}. Don't end before scene ${Math.max(3, s.target - 2)}.
+
+OUTPUT FORMAT (exactly this):
+<scene text>
+
+[CHOICES]
+1. <short choice>
+2. <short choice>
+3. <short choice>
+
+[MEMORY]
+<bullet list under 100 words: characters, key facts, items, open plot threads>
+
+When the story reaches its ending, instead write:
+<final scene text>
+
+[ENDING]
+<a short name for the ending the player reached>`;
+
+async function chat(system, user, onText, maxTokens = 900) {
+  if (!engine) throw new Error('The storyteller isn\'t loaded. Open Settings and choose one.');
+  const chunks = await engine.chat.completions.create({
+    messages: [{role: 'system', content: system}, {role: 'user', content: user}],
+    stream: true, temperature: 0.8, max_tokens: maxTokens
+  });
+  let full = '';
+  for await (const c of chunks) {
+    full += c.choices[0]?.delta?.content || '';
+    if (onText) onText(full);
+  }
+  return full;
+}
+
+function friendlyError(e) {
+  const m = String(e && e.message || e);
+  if (m === LIB_ERROR) return m;
+  if (/memory|device.*lost|OOM|allocate/i.test(m)) return 'Your phone ran out of memory. Close other apps, or switch to the Fast storyteller in Settings.';
+  return 'Something went wrong: ' + m;
+}
+
+function parseQuestions(raw) {
+  const title = (raw.match(/Title:\s*(.+)/i) || [])[1];
+  const qs = [];
+  raw.split('\n').forEach(line => {
+    const q = line.match(/^\s*Q\d*[:.]\s*(.+)/i);
+    const ex = line.match(/^\s*Examples?:\s*(.+)/i);
+    if (q) qs.push({q: q[1].trim(), examples: []});
+    else if (ex && qs.length) qs[qs.length - 1].examples = ex[1].split('|').map(x => x.trim()).filter(Boolean).slice(0, 3);
+  });
+  return {title: title && title.replace(/["*]/g, '').trim(), questions: qs.length >= 2 ? qs.slice(0, 6) : DEFAULT_QS};
+}
+
+const visible = t => t.split(/\[(?:CHOICES|MEMORY|ENDING)\]/i)[0].replace(/\[[A-Z]*$/i, '').trimEnd();
+const numbered = block => block.split('\n').map(l => l.match(/^\s*\d+[.)]\s*(.+)/)).filter(Boolean).map(m => m[1].trim()).slice(0, 4);
+
+function parseScene(full) {
+  let text = visible(full).trim();
+  if (!text) return null;
+  const em = full.match(/\[ENDING\]\s*([\s\S]*)/i);
+  if (em) return {text, ended: true, ending: em[1].trim().split('\n')[0] || 'The end', choices: []};
+  const cm = full.match(/\[CHOICES\]([\s\S]*?)(?:\[MEMORY\]|$)/i);
+  let choices = cm ? numbered(cm[1]) : [];
+  if (!choices.length) {
+    const lines = text.split('\n');
+    const tail = [];
+    while (lines.length && (/^\s*\d+[.)]\s+/.test(lines[lines.length - 1]) || !lines[lines.length - 1].trim())) tail.unshift(lines.pop());
+    const found = numbered(tail.join('\n'));
+    if (found.length >= 2) { choices = found; text = lines.join('\n').trim(); }
+  }
+  if (!choices.length) choices = FALLBACK_CHOICES;
+  const mm = full.match(/\[MEMORY\]([\s\S]*)/i);
+  return {text, choices, memory: mm ? mm[1].trim() : '', ended: false};
+}
+
+function memoryOf(s) {
+  for (let i = s.nodes.length - 1; i >= 0; i--) if (s.nodes[i].memory) return s.nodes[i].memory;
+  return '(none yet)';
+}
+
+function buildPrompt(s) {
+  const n = s.nodes.length;
+  if (!n) return `Write scene 1 of about ${s.target}. Hook the player immediately.`;
+  const recent = s.nodes.slice(-RECENT).map((x, i, arr) =>
+    `Scene ${n - arr.length + i + 1}:\n${x.text}\nPlayer: ${x.action}`).join('\n\n');
+  return `STORY MEMORY:\n${memoryOf(s)}\n\nRECENT SCENES:\n${recent}\n\nWrite scene ${n + 1} of about ${s.target}, continuing from the player's last action.`;
+}
+
+function show(id) {
+  ['settingsScreen', 'loadScreen', 'libScreen', 'ideaScreen', 'qScreen', 'storyScreen'].forEach(x => $(x).classList.toggle('hidden', x !== id));
+  $('err').textContent = '';
+}
+
+function setBusy(on, label) {
+  busy = on;
+  $('loading').classList.toggle('hidden', !(on && label));
+  if (label) $('loading').textContent = label;
+  document.querySelectorAll('button').forEach(b => b.disabled = on);
+  keepAwake(on || loadingEngine);
+}
+
+async function renderSettings() {
+  show('settingsScreen');
+  $('engErr').textContent = '';
+  $('dataMsg').textContent = '';
+  const gpu = !!navigator.gpu;
+  $('gpuErr').textContent = gpu ? '' : "This browser can't run on-device AI (it needs WebGPU). On Android, use an up-to-date Chrome. On iPhone, update iOS and use Safari.";
+  const list = $('modelList'); list.innerHTML = '';
+  const status = storageWorks ? await protectStorage() : 'blocked';
+  $('storageStatus').textContent = STORAGE_TEXT[status];
+  $('storageStatus').classList.toggle('ok', status === 'on');
+  await libReady;
+  await gpuReady;
+  list.innerHTML = '';
+  if (!webllm) { $('engErr').textContent = LIB_ERROR; return; }
+  const known = webllm.prebuiltAppConfig.model_list.map(m => m.model_id);
+  const current = store.getItem('sf_model');
+  MODELS.filter(m => known.includes(m.id)).forEach(m => {
+    const c = el('div', 'model');
+    c.appendChild(el('h3', null, m.name + (current === m.id ? ' (in use)' : '')));
+    c.appendChild(el('p', 'muted', m.desc));
+    const b = el('button', current === m.id ? 'secondary' : 'primary', current === m.id ? 'Reload' : 'Use this');
+    b.disabled = !gpu;
+    b.onclick = () => { store.setItem('sf_model', m.id); if (current === m.id) loadedModel = null; loadEngine(); };
+    c.appendChild(b);
+    list.appendChild(c);
+  });
+}
+
+async function loadEngine() {
+  await gpuReady;
+  let id = store.getItem('sf_model');
+  if (!id) return renderSettings();
+  if (engine && loadedModel === id) return renderLibrary();
+  show('loadScreen');
+  loadingEngine = true;
+  keepAwake(true);
+  const progress = p => {
+    const pct = Math.round((p.progress || 0) * 100);
+    $('pct').textContent = pct + '%';
+    $('bar').style.width = pct + '%';
+    $('loadText').textContent = p.text || '';
+  };
+  try {
+    await libReady;
+    if (!webllm) throw new Error(LIB_ERROR);
+    if (!engine) engine = await webllm.CreateMLCEngine(id, {initProgressCallback: progress});
+    else { engine.setInitProgressCallback(progress); await engine.reload(id); }
+    loadedModel = id;
+    loadingEngine = false;
+    keepAwake(false);
+    protectStorage();
+    renderLibrary();
+  } catch (e) {
+    engine = null; loadedModel = null; loadingEngine = false;
+    keepAwake(false);
+    await renderSettings();
+    $('engErr').textContent = friendlyError(e);
+  }
+}
+
+function exportBackup() {
+  const data = {app: 'StoryForge', version: 4, exported: new Date().toISOString(), stories};
+  const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'StoryForge backup ' + new Date().toISOString().slice(0, 10) + '.json';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  const n = Object.keys(stories).length;
+  $('dataMsg').textContent = 'Backup of ' + n + ' ' + (n === 1 ? 'story' : 'stories') + ' saved to your downloads.';
+}
+
+async function importBackup(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    const incoming = data && data.stories;
+    if (!incoming || typeof incoming !== 'object') throw new Error('bad file');
+    let n = 0;
+    Object.values(incoming).forEach(s => {
+      if (!s || typeof s.id !== 'string' || typeof s.title !== 'string' || !Array.isArray(s.nodes)) return;
+      const existing = stories[s.id];
+      if (!existing || (s.updated || 0) > (existing.updated || 0)) { stories[s.id] = s; n++; }
+    });
+    persist();
+    $('dataMsg').textContent = n ? 'Restored ' + n + ' ' + (n === 1 ? 'story' : 'stories') + '.' : 'Everything in that backup is already here.';
+  } catch (e) {
+    $('dataMsg').textContent = "That file isn't a StoryForge backup.";
+  }
+}
+
+function renderLibrary() {
+  const arr = Object.values(stories).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  if (!arr.length) return renderIdea();
+  show('libScreen');
+  const list = $('libList'); list.innerHTML = '';
+  arr.forEach(s => {
+    const last = lastNode(s);
+    const status = s.phase === 'questions' ? 'Setting up'
+      : last && last.ended ? 'Finished: ' + last.ending
+      : 'Scene ' + s.nodes.length + ' of ~' + s.target;
+    const c = el('div', 'card item');
+    const info = el('div'); info.style.flex = '1';
+    info.appendChild(el('p', 'item-title', s.title));
+    info.appendChild(el('p', 'muted', status + ' · ' + new Date(s.updated || Date.now()).toLocaleDateString()));
+    info.onclick = () => openStory(s.id);
+    const del = el('button', 'small', 'Delete');
+    del.onclick = e => {
+      e.stopPropagation();
+      if (confirm('Delete "' + s.title + '"? This can\'t be undone.')) { delete stories[s.id]; persist(); renderLibrary(); }
+    };
+    c.append(info, del);
+    list.appendChild(c);
+  });
+}
+
+function renderIdea() {
+  show('ideaScreen');
+  $('idea').value = ''; $('ideaErr').textContent = '';
+  const box = $('ideaChips'); box.innerHTML = '';
+  IDEAS.forEach(t => {
+    const b = el('button', 'chip', t);
+    b.onclick = () => { $('idea').value = t; $('ideaErr').textContent = ''; };
+    box.appendChild(b);
+  });
+}
+
+function newStoryObj(premise, title) {
+  const id = Date.now().toString(36);
+  stories[id] = {id, title: title || premise.slice(0, 40), premise, phase: 'questions', questions: [], nodes: [], created: Date.now(), updated: Date.now()};
+  cur = id;
+  return stories[id];
+}
+
+async function startQuestions() {
+  const premise = $('idea').value.trim();
+  if (premise.length < 3) { $('ideaErr').textContent = 'Enter a story idea first'; return; }
+  setBusy(true, 'Thinking of questions…');
+  try {
+    const raw = await chat(Q_SYSTEM, 'Story idea: ' + premise, null, 500);
+    const d = parseQuestions(raw);
+    const s = newStoryObj(premise, d.title);
+    s.questions = d.questions;
+    persist(); setBusy(false); renderQuestions();
+  } catch (e) { setBusy(false); $('err').textContent = friendlyError(e); }
+}
+
+function renderQuestions() {
+  const s = st();
+  show('qScreen');
+  $('qTitle').textContent = s.title;
+  const list = $('qList'); list.innerHTML = '';
+  (s.questions || DEFAULT_QS).forEach((q, i) => {
+    const c = el('div', 'card');
+    const p = el('p', null, q.q); p.style.margin = '0 0 8px';
+    const inp = el('input'); inp.id = 'a' + i; inp.placeholder = 'Let the AI decide';
+    const chips = el('div');
+    (q.examples || []).forEach(ex => {
+      const b = el('button', 'chip', ex);
+      b.onclick = () => inp.value = ex;
+      chips.appendChild(b);
+    });
+    c.append(p, inp, chips);
+    list.appendChild(c);
+  });
+}
+
+function beginStory(answers) {
+  const s = st();
+  const all = answers.join(' ').toLowerCase();
+  s.target = Object.entries(LENGTHS).find(([w]) => all.includes(w))?.[1] || LENGTHS.medium;
+  s.setup = 'Main story idea: ' + s.premise + '\n' + answers.join('\n');
+  s.phase = 'story';
+  s.nodes = [];
+  s.updated = Date.now();
+  persist();
+  nextScene();
+}
+
+function openStory(id) {
+  cur = id;
+  st().phase === 'questions' ? renderQuestions() : renderStory();
+}
+
+function renderStory() {
+  const s = st();
+  show('storyScreen');
+  $('storyTitle').textContent = s.title;
+  const log = $('log'); log.innerHTML = '';
+  s.nodes.forEach((x, i) => {
+    const c = el('div', 'card');
+    c.appendChild(el('p', 'label', 'Scene ' + (i + 1)));
+    c.appendChild(el('p', 'scene', x.text));
+    if (x.action) c.appendChild(el('p', 'you', 'You: ' + x.action));
+    log.appendChild(c);
+  });
+
+  const box = $('choices'); box.innerHTML = '';
+  if (busy) return;
+  const last = lastNode(s);
+  const canUndo = s.nodes.length > 1 || (last && last.action);
+  const tools = (rewriteLabel) => {
+    const row = el('div', 'row');
+    if (rewriteLabel) { const r = el('button', 'secondary split', rewriteLabel); r.onclick = rewrite; row.appendChild(r); }
+    if (canUndo) { const u = el('button', 'secondary split', 'Undo last choice'); u.onclick = undo; row.appendChild(u); }
+    if (row.children.length) box.appendChild(row);
+  };
+
+  if (last && last.ended) {
+    const c = el('div', 'card ending-card');
+    c.appendChild(el('p', 'end', 'The end'));
+    c.appendChild(el('p', 'muted', 'You reached: ' + last.ending));
+    box.appendChild(c);
+    tools('Rewrite ending');
+    const lib = el('button', 'primary', 'Back to your stories');
+    lib.onclick = renderLibrary; box.appendChild(lib);
+  } else if (!last || last.action) {
+    const b = el('button', 'primary', 'Continue story');
+    b.onclick = nextScene; box.appendChild(b);
+    tools(null);
+  } else {
+    (last.choices || FALLBACK_CHOICES).forEach((ch, i) => {
+      const b = el('button', 'choice', (i + 1) + '. ' + ch);
+      b.onclick = () => choose(ch); box.appendChild(b);
+    });
+    const row = el('div', 'row');
+    const inp = el('input'); inp.placeholder = 'Or type what you do…'; inp.enterKeyHint = 'go';
+    const go = el('button', null, 'Go');
+    const submit = () => { if (inp.value.trim().length > 1) choose(inp.value.trim()); };
+    go.onclick = submit;
+    inp.onkeydown = e => { if (e.key === 'Enter') submit(); };
+    row.append(inp, go); box.appendChild(row);
+    tools('Rewrite scene');
+  }
+}
+
+async function nextScene() {
+  const s = st();
+  stopRequested = false;
+  setBusy(true);
+  renderStory();
+  const card = el('div', 'card');
+  card.appendChild(el('p', 'label', 'Scene ' + (s.nodes.length + 1)));
+  const p = el('p', 'scene writing', 'Writing…');
+  const stop = el('button', 'secondary', 'Stop');
+  stop.onclick = () => {
+    stopRequested = true;
+    stop.disabled = true;
+    stop.textContent = 'Stopping…';
+    try { engine.interruptGenerate(); } catch (e) {}
+  };
+  card.append(p, stop);
+  $('log').appendChild(card);
+  card.scrollIntoView({behavior: 'smooth', block: 'start'});
+
+  const restoreOriginal = () => {
+    if (s.prevScene) { s.nodes.push(s.prevScene); delete s.prevScene; persist(); return true; }
+    return false;
+  };
+
+  try {
+    const full = await chat(narrator(s), buildPrompt(s), t => {
+      const v = visible(t);
+      if (v) { p.className = 'scene live'; p.textContent = v; }
+    });
+    if (stopRequested) {
+      const kept = restoreOriginal();
+      setBusy(false); renderStory();
+      $('err').textContent = kept ? 'Stopped. The original scene is back.' : 'Stopped. Tap "Continue story" to try again, or undo your choice.';
+      return;
+    }
+    const node = parseScene(full);
+    if (!node) throw new Error('The scene came back empty. Tap "Continue story" to try again.');
+    delete s.prevScene;
+    s.nodes.push(node);
+    s.updated = Date.now();
+    persist();
+    setBusy(false);
+    renderStory();
+  } catch (e) {
+    const kept = restoreOriginal();
+    setBusy(false);
+    renderStory();
+    $('err').textContent = friendlyError(e) + (kept ? ' The original scene is back.' : '');
+  }
+}
+
+function choose(action) {
+  const s = st();
+  lastNode(s).action = action;
+  s.updated = Date.now();
+  persist();
+  nextScene();
+}
+
+function rewrite() {
+  const s = st();
+  const last = lastNode(s);
+  if (!last || last.action) return;
+  s.prevScene = s.nodes.pop();
+  persist();
+  nextScene();
+}
+
+function undo() {
+  const s = st();
+  const last = lastNode(s);
+  if (last.action) delete last.action;
+  else { s.nodes.pop(); delete lastNode(s).action; }
+  s.updated = Date.now();
+  persist();
+  renderStory();
+}
+
+const canNavigate = () => !busy && !loadingEngine;
+$('setBtn').onclick = () => { if (canNavigate()) renderSettings(); };
+$('libBtn').onclick = () => { if (canNavigate()) (engine ? renderLibrary() : loadEngine()); };
+$('home').onclick = () => { if (canNavigate()) (engine ? renderLibrary() : loadEngine()); };
+$('newBtn').onclick = renderIdea;
+$('askBtn').onclick = startQuestions;
+$('idea').oninput = () => $('ideaErr').textContent = '';
+$('surpriseBtn').onclick = () => {
+  const p = $('idea').value.trim();
+  if (p.length < 3) { $('ideaErr').textContent = 'Enter a story idea first'; return; }
+  newStoryObj(p);
+  beginStory(['The AI decides genre, tone, main character and setting. Length: medium.']);
+};
+$('beginBtn').onclick = () => beginStory((st().questions || DEFAULT_QS).map((q, i) =>
+  'Q: ' + q.q + '\nA: ' + ($('a' + i).value.trim() || '(AI decides)')));
+$('exportBtn').onclick = exportBackup;
+$('importBtn').onclick = () => $('importFile').click();
+$('importFile').onchange = e => { const f = e.target.files[0]; if (f) importBackup(f); e.target.value = ''; };
+
+loadEngine();
+</script>
+</body>
+</html>
