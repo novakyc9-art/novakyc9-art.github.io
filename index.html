@@ -138,15 +138,62 @@ const MODELS = [
   {id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', name: 'Fast', desc: 'About 0.9 GB download. Works on most recent phones. Simpler stories.'},
   {id: 'Llama-3.2-3B-Instruct-q4f16_1-MLC', name: 'Better stories', desc: 'About 2 GB download. Needs a newer, high-end phone with plenty of memory.'}
 ];
+// Without a usable graphics chip the AI runs on the processor instead (slower).
 // Phones without the shader-f16 GPU feature need the f32 versions of the models.
+let cpuMode = false;
+const CPU_MODEL = {id: 'cpu-llama-1b', name: 'Processor mode', desc: 'About 0.8 GB download. Works without the graphics chip, but writes more slowly.'};
 const gpuReady = (async () => {
   try {
     const adapter = await navigator.gpu.requestAdapter();
-    if (adapter && !adapter.features.has('shader-f16')) MODELS.forEach(m => m.id = m.id.replace('q4f16', 'q4f32'));
-  } catch (e) {}
+    if (!adapter) cpuMode = true;
+    else if (!adapter.features.has('shader-f16')) MODELS.forEach(m => m.id = m.id.replace('q4f16', 'q4f32'));
+  } catch (e) { cpuMode = true; }
 })();
-// Keeps the app itself available offline. The AI model is cached by the library.
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+async function createCpuEngine(progress) {
+  const base = 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/';
+  let Wllama;
+  try { ({Wllama} = await import(base + 'index.js')); }
+  catch (e) { throw new Error(LIB_ERROR); }
+  const wllama = new Wllama({default: base + 'wasm/wllama.wasm'}, {allowOffline: true});
+  wllama.setCompat('default');
+  await wllama.loadModelFromUrl(
+    'https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf',
+    {n_ctx: 3072, n_gpu_layers: 0, progressCallback: ({loaded, total}) => progress({
+      progress: total ? loaded / total : 0,
+      text: loaded < total ? 'Downloaded ' + Math.round(loaded / 1e6) + ' of ' + Math.round(total / 1e6) + ' MB' : 'Starting the storyteller…'
+    })}
+  );
+  let abort = null;
+  return {
+    interruptGenerate: () => abort && abort.abort(),
+    async generate(messages, onText, maxTokens) {
+      abort = new AbortController();
+      let full = '';
+      try {
+        await wllama.createChatCompletion({
+          messages, temperature: 0.8, max_tokens: maxTokens, stream: true, abortSignal: abort.signal,
+          onData: c => { full += c.choices[0]?.delta?.content || ''; if (onText) onText(full); }
+        });
+      } catch (e) { if (!abort.signal.aborted) throw e; }
+      return full;
+    }
+  };
+}
+
+// Keeps the app available offline, and lets processor mode use several cores.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // The page must be reloaded once before the multi-core headers from sw.js apply.
+  const reloadForCores = () => {
+    try {
+      const n = Number(sessionStorage.getItem('sf_coi') || 0);
+      if (!window.crossOriginIsolated && n < 2) { sessionStorage.setItem('sf_coi', n + 1); location.reload(); }
+    } catch (e) {}
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', reloadForCores);
+  navigator.serviceWorker.ready.then(() => { if (navigator.serviceWorker.controller) reloadForCores(); });
+}
 const LENGTHS = {short: 6, medium: 12, long: 20};
 const RECENT = 2;
 const IDEAS = ['A heist on a flying city', 'Last survivor on a generation ship', 'A detective who can talk to ghosts', 'A dragon who wants to be a baker'];
@@ -240,6 +287,7 @@ When the story reaches its ending, instead write:
 
 async function chat(system, user, onText, maxTokens = 900) {
   if (!engine) throw new Error('The storyteller isn\'t loaded. Open Settings and choose one.');
+  if (engine.generate) return engine.generate([{role: 'system', content: system}, {role: 'user', content: user}], onText, maxTokens);
   const chunks = await engine.chat.completions.create({
     messages: [{role: 'system', content: system}, {role: 'user', content: user}],
     stream: true, temperature: 0.8, max_tokens: maxTokens
@@ -323,24 +371,23 @@ async function renderSettings() {
   show('settingsScreen');
   $('engErr').textContent = '';
   $('dataMsg').textContent = '';
-  const gpu = !!navigator.gpu;
-  $('gpuErr').textContent = gpu ? '' : "This browser can't run on-device AI (it needs WebGPU). On Android, use an up-to-date Chrome. On iPhone, update iOS and use Safari.";
+  $('gpuErr').textContent = '';
   const list = $('modelList'); list.innerHTML = '';
   const status = storageWorks ? await protectStorage() : 'blocked';
   $('storageStatus').textContent = STORAGE_TEXT[status];
   $('storageStatus').classList.toggle('ok', status === 'on');
-  await libReady;
   await gpuReady;
+  if (!cpuMode) await libReady;
   list.innerHTML = '';
-  if (!webllm) { $('engErr').textContent = LIB_ERROR; return; }
-  const known = webllm.prebuiltAppConfig.model_list.map(m => m.model_id);
+  if (cpuMode) $('gpuErr').textContent = "This browser can't use your phone's graphics chip, so the AI will run on the processor. It's slower.";
+  else if (!webllm) { $('engErr').textContent = LIB_ERROR; return; }
+  const available = cpuMode ? [CPU_MODEL] : MODELS.filter(m => webllm.prebuiltAppConfig.model_list.some(k => k.model_id === m.id));
   const current = store.getItem('sf_model');
-  MODELS.filter(m => known.includes(m.id)).forEach(m => {
+  available.forEach(m => {
     const c = el('div', 'model');
     c.appendChild(el('h3', null, m.name + (current === m.id ? ' (in use)' : '')));
     c.appendChild(el('p', 'muted', m.desc));
     const b = el('button', current === m.id ? 'secondary' : 'primary', current === m.id ? 'Reload' : 'Use this');
-    b.disabled = !gpu;
     b.onclick = () => { store.setItem('sf_model', m.id); if (current === m.id) loadedModel = null; loadEngine(); };
     c.appendChild(b);
     list.appendChild(c);
@@ -351,6 +398,9 @@ async function loadEngine() {
   await gpuReady;
   let id = store.getItem('sf_model');
   if (!id) return renderSettings();
+  if (cpuMode) id = CPU_MODEL.id;
+  else if (id === CPU_MODEL.id) id = MODELS[0].id;
+  store.setItem('sf_model', id);
   if (engine && loadedModel === id) return renderLibrary();
   show('loadScreen');
   loadingEngine = true;
@@ -362,9 +412,10 @@ async function loadEngine() {
     $('loadText').textContent = p.text || '';
   };
   try {
-    await libReady;
-    if (!webllm) throw new Error(LIB_ERROR);
-    if (!engine) engine = await webllm.CreateMLCEngine(id, {initProgressCallback: progress});
+    if (!cpuMode) await libReady;
+    if (!cpuMode && !webllm) throw new Error(LIB_ERROR);
+    if (cpuMode) engine = engine || await createCpuEngine(progress);
+    else if (!engine) engine = await webllm.CreateMLCEngine(id, {initProgressCallback: progress});
     else { engine.setInitProgressCallback(progress); await engine.reload(id); }
     loadedModel = id;
     loadingEngine = false;
@@ -374,6 +425,8 @@ async function loadEngine() {
   } catch (e) {
     engine = null; loadedModel = null; loadingEngine = false;
     keepAwake(false);
+    // The graphics chip was offered but did not work: switch to the processor.
+    if (!cpuMode && /compatible GPU|WebGPU|GPUAdapter/i.test(String(e && e.message || e))) { cpuMode = true; return loadEngine(); }
     await renderSettings();
     $('engErr').textContent = friendlyError(e);
   }
